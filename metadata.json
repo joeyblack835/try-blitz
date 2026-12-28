@@ -1,0 +1,6 @@
+{
+  "name": "TRY BLITZ",
+  "description": "A PICO-8 style 128x128 arcade rugby lane-passing game with zero-cooldown passes, skip-passes, tight-pass combos, CRT scanlines, and 8-bit chiptune audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
