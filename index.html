@@ -9,10 +9,226 @@
     <meta property="og:description" content="A PICO-8 style 128x128 arcade rugby lane-passing game with zero-cooldown passes, skip-passes, tight-pass combos, CRT scanlines, and 8-bit chiptune audio." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background-color: #101014;
+        color: #fff1e8;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app {
+        display: flex;
+        width: 100%;
+        height: 100%;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .console {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .bezel {
+        position: relative;
+        border: 1px solid #2a2a35;
+        border-radius: 2px;
+        background-color: #1a1a22;
+        padding: 10px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+      }
+
+      .pico-screen {
+        position: relative;
+        width: min(88vw, 72vh, 600px);
+        height: min(88vw, 72vh, 600px);
+        overflow: hidden;
+        background-color: #000000;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+      }
+
+      #game-host {
+        width: 100%;
+        height: 100%;
+      }
+
+      .pico-scanlines {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: repeating-linear-gradient(
+          to bottom,
+          rgba(0, 0, 0, 0) 0px,
+          rgba(0, 0, 0, 0) 2px,
+          rgba(0, 0, 0, 0.28) 2px,
+          rgba(0, 0, 0, 0.28) 4px
+        );
+        box-shadow:
+          inset 0 0 28px rgba(0, 0, 0, 0.42),
+          inset 0 0 2px rgba(255, 241, 232, 0.14);
+      }
+
+      .pico-scanlines[hidden] {
+        display: none;
+      }
+
+      .controls {
+        display: flex;
+        width: 100%;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+        color: #c2c3c7;
+      }
+
+      .btn-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border: 1px solid #333340;
+        border-radius: 2px;
+        background-color: #1a1a22;
+        color: #fff1e8;
+        font-family: inherit;
+        font-size: 12px;
+        line-height: 1;
+        white-space: nowrap;
+        flex-shrink: 0;
+        cursor: pointer;
+        transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+      }
+
+      .btn:hover {
+        border-color: #5f574f;
+      }
+
+      .btn:focus-visible {
+        outline: 2px solid #ffec27;
+        outline-offset: 1px;
+      }
+
+      .btn-crt[aria-pressed='true'] {
+        border-color: #ffec27;
+        background-color: #1d2b53;
+        color: #ffec27;
+      }
+
+      .btn-sound[aria-pressed='true'] {
+        border-color: #00e436;
+        background-color: #0d2b1c;
+        color: #00e436;
+      }
+
+      .btn-sound[aria-pressed='false'],
+      .btn-crt[aria-pressed='false'] {
+        color: #c2c3c7;
+      }
+
+      .btn svg {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+      }
+
+      .legend {
+        margin: 0;
+        text-align: center;
+        font-size: 11px;
+        letter-spacing: 0.03em;
+        color: #83769c;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <main class="app">
+      <div class="console">
+        <div class="bezel">
+          <div class="pico-screen">
+            <div id="game-host"></div>
+            <div id="crt-overlay" class="pico-scanlines" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="btn-group">
+            <button id="btn-crt" type="button" class="btn btn-crt" aria-pressed="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="1"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+              <span>CRT</span>
+            </button>
+
+            <button id="btn-sound" type="button" class="btn btn-sound" aria-pressed="true">
+              <svg id="icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <svg id="icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true" hidden>
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="23" y1="9" x2="17" y2="15"></line>
+                <line x1="17" y1="9" x2="23" y2="15"></line>
+              </svg>
+              <span id="label-sound">Sound</span>
+            </button>
+          </div>
+
+          <div class="btn-group">
+            <button id="btn-pause" type="button" class="btn">
+              <svg id="icon-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4"></polygon>
+              </svg>
+              <svg id="icon-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true" hidden>
+                <rect x="6" y="4" width="4" height="16"></rect>
+                <rect x="14" y="4" width="4" height="16"></rect>
+              </svg>
+              <span id="label-pause">Play</span>
+            </button>
+
+            <button id="btn-restart" type="button" class="btn" aria-label="Restart game">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10"></polyline>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+              </svg>
+              <span>Restart</span>
+            </button>
+          </div>
+        </div>
+
+        <p class="legend">Tap lane or A/D pass · Q/E skip-pass · C CRT · M sound · P pause</p>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
   </body>
 </html>
-
