@@ -281,6 +281,10 @@
           const MID_Y = 94;    // Staggered support (1 lane from ball)
           const BACK_Y = 104;  // Far wing support (2 lanes from ball — diagonal echelon)
           const FORMATION_DEPTH = [LEAD_Y, MID_Y, BACK_Y];
+          const METERS_PER_PX = 0.24;
+          const PX_PER_METER = 1 / METERS_PER_PX;
+          const TRY_LINE_H = 12;
+          const TRY_LINE_HALF_H = 6;
           const STORAGE_KEY = 'try_blitz_pico8_hi_v1';
 
           function getFormationTargetY(lane, focalLane) {
@@ -1109,7 +1113,7 @@
           let scrollY = 0;
           let meters = 0;
           let nextTryMeter = 100;
-          let tryBannerY = -999;
+          let scoredTryMeter = 0;
           let tryFlashTimer = 0;
           let score = 0;
           let combo = 1;
@@ -1291,7 +1295,7 @@
             scrollY = 0;
             meters = 0;
             nextTryMeter = 100;
-            tryBannerY = -999;
+            scoredTryMeter = 0;
             tryFlashTimer = 0;
             score = 0;
             combo = 1;
@@ -1909,21 +1913,7 @@
             stepMusic(dt, getSpeedFactor());
 
             if (state === 'PLAYING') {
-              meters += runSpd * dt * 0.24;
-              if (meters >= nextTryMeter) {
-                nextTryMeter += 100;
-                tryBannerY = -14;
-                tryFlashTimer = 1.4;
-                const pts = addScore(200, true);
-                spawnPopup(`TRY! +${pts}`, 64, 52, 10, 0, 1.15);
-                spawnParticles(64, 38, 28, [8, 10, 11, 12, 7], 20, 88, 0.35, 0.9, 2);
-                triggerShake(2, 0.2);
-                sfx.tryScore();
-              }
-              if (tryBannerY > -900) {
-                tryBannerY += runSpd * dt;
-                if (tryBannerY > H + 24) tryBannerY = -999;
-              }
+              meters = scrollY * METERS_PER_PX;
               if (tryFlashTimer > 0) tryFlashTimer = Math.max(0, tryFlashTimer - dt);
 
               if (combo > 1) {
@@ -2122,9 +2112,32 @@
               ball.trail = [];
             }
 
+            // Trigger TRY! strictly on the exact frame the ball carrier holding the ball
+            // in hand (!ball.inAir) physically reaches the painted pitch-anchored TRY LINE
+            if (state === 'PLAYING' && !ball.inAir) {
+              const tryLineY = getTryLineY(nextTryMeter);
+              const carrierY = attackers[ball.lane].y;
+              if (carrierY <= tryLineY) {
+                scoredTryMeter = nextTryMeter;
+                nextTryMeter += 100;
+                tryFlashTimer = 1.4;
+                const pts = addScore(200, true);
+                const cx = LANE_X[ball.lane];
+                spawnPopup(`TRY! +${pts}`, 64, 52, 10, 0, 1.15);
+                spawnRing(cx, carrierY, 3, 22, 10, 0.32);
+                spawnParticles(64, Math.max(24, Math.floor(carrierY - 24)), 28, [8, 10, 11, 12, 7], 20, 88, 0.35, 0.9, 2);
+                triggerShake(2, 0.2);
+                sfx.tryScore();
+              }
+            }
+
             if (state === 'TITLE') {
               updateDemoAI(dt);
             }
+          }
+
+          function getTryLineY(targetMeter) {
+            return LEAD_Y - (targetMeter - meters) * PX_PER_METER;
           }
 
           // -----------------------------------------------------------------
@@ -2163,15 +2176,18 @@
               }
             }
 
-            if (tryBannerY > -20 && tryBannerY < H + 20) {
-              const ty = Math.floor(tryBannerY);
-              rectfill(PITCH_L, ty, PITCH_R - PITCH_L, 12, 10);
+            const drawTryLineBanner = (targetMeter) => {
+              const ty = Math.floor(getTryLineY(targetMeter) - TRY_LINE_HALF_H);
+              if (ty + TRY_LINE_H <= HUD_TOP || ty >= HUD_BOT + 2) return;
+              rectfill(PITCH_L, ty, PITCH_R - PITCH_L, TRY_LINE_H, 10);
               for (let x = PITCH_L; x < PITCH_R; x += 4) {
                 rectfill(x, ty, 2, 2, 7);
                 rectfill(x + 2, ty + 10, 2, 2, 7);
               }
               printCenter('TRY LINE', ty + 4, 1, -1, 1);
-            }
+            };
+            if (scoredTryMeter > 0) drawTryLineBanner(scoredTryMeter);
+            drawTryLineBanner(nextTryMeter);
 
             for (let i = 0; i < 3; i++) {
               const [bl, br] = LANE_BOUNDS[i];
