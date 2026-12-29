@@ -277,7 +277,7 @@
           const HUD_TOP = 12;
           const HUD_BOT = 116;
           // Dynamic rugby support formation depths (all strictly within HUD_BOT=116)
-          const LEAD_Y = 82;   // Point of attack (carrier / incoming pass target)
+          const LEAD_Y = 82;   // Point of attack (current ball carrier only)
           const MID_Y = 94;    // Staggered support (1 lane from ball)
           const BACK_Y = 104;  // Far wing support (2 lanes from ball — diagonal echelon)
           const FORMATION_DEPTH = [LEAD_Y, MID_Y, BACK_Y];
@@ -1952,9 +1952,9 @@
               }
             }
 
-            // Dynamic rugby support formation: ball carrier/target pushes forward,
-            // teammates drop into centered triangle or diagonal echelon
-            const focalLane = ball.inAir ? ball.toLane : ball.lane;
+            // Dynamic rugby support formation: keep anchored to current ball carrier
+            // throughout pass flight (no forward passes); shift only after catch
+            const focalLane = ball.lane;
             const formLerp = 1 - Math.exp(-13 * dt);
 
             for (let i = 0; i < 3; i++) {
