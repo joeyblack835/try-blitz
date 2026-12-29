@@ -979,6 +979,10 @@
             offload() {
               tone(440, 660, 0.05, 'triangle', 0.06);
             },
+            lineBreak() {
+              tone(392, 587, 0.055, 'triangle', 0.065, 0);
+              tone(784, 1046, 0.07, 'square', 0.04, 0.035);
+            },
             bump() {
               tone(150, 110, 0.045, 'square', 0.04);
             },
@@ -1418,6 +1422,8 @@
               passedPlayer: false,
               dodgedByOffload: false,
               wakeAwarded: false,
+              broken: false,
+              burstAwarded: false,
               diveFlash: 0,
               stride: Math.random() * 6.28,
               wakeTimer: 0,
@@ -1487,7 +1493,7 @@
           function isLaneCovered(lane) {
             const ay = attackers[lane].y;
             for (const d of defenders) {
-              if (d.lane !== lane) continue;
+              if (d.lane !== lane || d.broken) continue;
               if (d.y >= ay - d.coverTop && d.y <= ay + d.coverBot) {
                 return d;
               }
@@ -1495,12 +1501,37 @@
             return null;
           }
 
+          function clearBrokenDefenders() {
+            for (const d of defenders) {
+              d.broken = false;
+            }
+          }
+
+          function markClosestOncomingBroken(lane) {
+            const ay = attackers[lane].y;
+            let closest = null;
+            let bestY = -9999;
+            for (const d of defenders) {
+              if (d.lane !== lane) continue;
+              if (d.y >= 0 && d.y < ay && d.y > bestY) {
+                bestY = d.y;
+                closest = d;
+              }
+            }
+            if (closest) {
+              closest.broken = true;
+              closest.burstAwarded = false;
+              closest.diveFlash = 0;
+            }
+            return closest;
+          }
+
           function findBestWakeDefender(lane) {
             const ay = attackers[lane].y;
             let best = null;
             let bestDist = 999;
             for (const d of defenders) {
-              if (d.lane !== lane || d.wakeAwarded) continue;
+              if (d.lane !== lane || d.wakeAwarded || d.broken) continue;
               const behind = d.y - (ay + d.coverBot);
               if (behind > 0 && behind <= 24) {
                 if (behind < bestDist) {
@@ -1515,7 +1546,7 @@
           function findImminentDefender(lane) {
             const ay = attackers[lane].y;
             for (const d of defenders) {
-              if (d.lane !== lane || d.dodgedByOffload) continue;
+              if (d.lane !== lane || d.dodgedByOffload || d.broken) continue;
               if (d.y >= ay - 29 && d.y <= ay + d.coverBot) {
                 return d;
               }
@@ -1688,6 +1719,8 @@
             ball.trail = [];
 
             if (state === 'TITLE') {
+              clearBrokenDefenders();
+              markClosestOncomingBroken(landLane);
               attackers[landLane].catchFlash = 0.14;
               attackers[landLane].fadeProgress = 0;
               attackers[landLane].density = 4;
@@ -1704,6 +1737,11 @@
               triggerGameOver('TURNOVER!', landLane);
               return;
             }
+
+            // Clear any previous broken/ghost defender, then break the closest
+            // oncoming defender ahead in the catching lane (line-break)
+            clearBrokenDefenders();
+            markClosestOncomingBroken(landLane);
 
             const catcher = attackers[landLane];
             catcher.catchFlash = 0.18;
@@ -1910,10 +1948,10 @@
             for (let i = defenders.length - 1; i >= 0; i--) {
               const d = defenders[i];
               d.y += d.speed * dt;
-              d.stride += dt * (d.speed * 0.28);
+              d.stride += dt * (d.broken ? 3.5 : d.speed * 0.28);
               if (d.diveFlash > 0) d.diveFlash = Math.max(0, d.diveFlash - dt);
 
-              if (d.type === 'fast' && particles.length < 240 && Math.random() < dt * 16 && d.y > HUD_TOP && d.y < HUD_BOT) {
+              if (d.type === 'fast' && !d.broken && particles.length < 240 && Math.random() < dt * 16 && d.y > HUD_TOP && d.y < HUD_BOT) {
                 particles.push({
                   x: d.x + (Math.random() * 6 - 3),
                   y: d.y - 6,
@@ -1927,10 +1965,26 @@
               }
 
               const laneY = attackers[d.lane].y;
+              if (
+                d.broken &&
+                !d.burstAwarded &&
+                !ball.inAir &&
+                d.lane === ball.lane &&
+                d.y >= laneY
+              ) {
+                d.burstAwarded = true;
+                spawnParticles(d.x, laneY - 2, 7, [7, 12, 10], 14, 42, 0.14, 0.3, 1);
+                spawnRing(d.x, laneY, 2, 13, 12, 0.22);
+                if (state === 'PLAYING') {
+                  spawnPopup('BREAK', d.x, laneY - 16, 12, 0, 0.45);
+                  sfx.lineBreak();
+                }
+              }
+
               if (!d.passedPlayer && d.y > laneY + d.coverBot) {
                 d.passedPlayer = true;
-                d.wakeTimer = 0.45;
-                if (state === 'PLAYING' && !d.dodgedByOffload && d.lane !== ball.lane) {
+                d.wakeTimer = d.broken ? 0 : 0.45;
+                if (state === 'PLAYING' && !d.dodgedByOffload && !d.broken && d.lane !== ball.lane) {
                   score += 5;
                 }
               }
@@ -1939,6 +1993,7 @@
               if (
                 state === 'PLAYING' &&
                 !ball.inAir &&
+                !d.broken &&
                 d.lane === ball.lane &&
                 d.y >= laneY - d.coverTop &&
                 d.y <= laneY + d.coverBot
@@ -2176,7 +2231,7 @@
 
           function drawSlipstreamWakes() {
             for (const d of defenders) {
-              if (d.wakeAwarded) continue;
+              if (d.wakeAwarded || d.broken) continue;
               const ay = attackers[d.lane].y;
               const ayI = Math.round(ay);
               const behind = d.y - (ay + d.coverBot);
@@ -2261,14 +2316,14 @@
               if (d.y < HUD_TOP - 10 || d.y > H + 10) continue;
 
               const laneY = attackers[d.lane].y;
-              const inDangerBand = d.y >= laneY - d.coverTop && d.y <= laneY + d.coverBot;
+              const inDangerBand = !d.broken && d.y >= laneY - d.coverTop && d.y <= laneY + d.coverBot;
               ellipfill(
                 d.x,
                 d.y + 6,
                 d.type === 'heavy' ? 6 : 5,
                 2,
                 inDangerBand ? 8 : 0,
-                inDangerBand ? 0 : 1
+                inDangerBand ? 0 : d.broken ? 2 : 1
               );
 
               if (inDangerBand) {
@@ -2282,10 +2337,17 @@
               else if (d.type === 'fast') spr = frameB ? DEF_SPD_B : DEF_SPD_A;
               else spr = frameB ? DEF_STD_B : DEF_STD_A;
 
-              const lungeY = d.diveFlash > 0 ? 3 : 0;
-              drawSprite(spr, d.x, d.y + lungeY);
+              const lungeY = !d.broken && d.diveFlash > 0 ? 3 : 0;
+              drawSprite(spr, d.x, d.y + lungeY, false, null, d.broken ? 2 : 4);
 
-              if (d.diveFlash > 0) {
+              if (d.broken) {
+                // Subtle stunned orbiting pixel above ghosted/broken defender
+                const ox = Math.round(Math.cos(time * 14) * 4);
+                const oy = Math.round(Math.sin(time * 14) * 1.2);
+                const blink = (Math.floor(time * 18) & 1) === 0;
+                pset(d.x + ox, d.y - 9 + oy, blink ? 7 : 12);
+                pset(d.x - ox, d.y - 9 - oy, blink ? 12 : 6);
+              } else if (d.diveFlash > 0) {
                 print('!', d.x - 1, d.y - 12, 10, 0, 1);
               }
             }
