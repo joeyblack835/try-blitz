@@ -276,8 +276,17 @@
           ];
           const HUD_TOP = 12;
           const HUD_BOT = 116;
-          const PLAYER_Y = 95;
+          // Dynamic rugby support formation depths (all strictly within HUD_BOT=116)
+          const LEAD_Y = 82;   // Point of attack (carrier / incoming pass target)
+          const MID_Y = 94;    // Staggered support (1 lane from ball)
+          const BACK_Y = 104;  // Far wing support (2 lanes from ball — diagonal echelon)
+          const FORMATION_DEPTH = [LEAD_Y, MID_Y, BACK_Y];
           const STORAGE_KEY = 'try_blitz_pico8_hi_v1';
+
+          function getFormationTargetY(lane, focalLane) {
+            const dist = Math.abs(lane - focalLane);
+            return FORMATION_DEPTH[dist > 2 ? 2 : dist];
+          }
 
           // Single canvas setup (fixed 64KB Uint32Array framebuffer)
           const canvas = document.createElement('canvas');
@@ -1115,11 +1124,11 @@
           let hoverLane = -1;
           let touchPulse = [0, 0, 0];
 
-          // Three attackers STRICTLY centered on their lanes (NO offsetX sidestep!)
+          // Three attackers STRICTLY centered on their lanes with dynamic support depth
           const attackers = [0, 1, 2].map((lane) => ({
             lane,
             x: LANE_X[lane],
-            y: PLAYER_Y,
+            y: getFormationTargetY(lane, 1),
             yielding: false,
             fadeProgress: 0, // 0 = 100% solid, 1 = 0% faded out
             density: 4,      // quantized: 4=100%, 3=75%, 2=50%, 1=25%, 0=0%
@@ -1134,6 +1143,8 @@
             inAir: false,
             fromLane: 1,
             toLane: 1,
+            startX: LANE_X[1],
+            startY: LEAD_Y,
             t: 0,
             dur: 0.16,
             peakZ: 11,
@@ -1141,14 +1152,14 @@
             jumpedDefender: false,
             spin: 0,
             x: LANE_X[1],
-            y: PLAYER_Y,
+            y: LEAD_Y,
             z: 0,
             trail: [],
             bufferedTarget: -1,
             bufferedSkip: false,
             loose: false,
             looseX: 64,
-            looseY: PLAYER_Y,
+            looseY: LEAD_Y,
             looseVx: 0,
             looseVy: 0,
             looseVz: 0,
@@ -1306,7 +1317,7 @@
 
             for (let i = 0; i < 3; i++) {
               attackers[i].x = LANE_X[i];
-              attackers[i].y = PLAYER_Y;
+              attackers[i].y = getFormationTargetY(i, 1);
               attackers[i].yielding = false;
               attackers[i].fadeProgress = 0;
               attackers[i].density = 4;
@@ -1319,13 +1330,15 @@
             ball.inAir = false;
             ball.fromLane = 1;
             ball.toLane = 1;
+            ball.startX = LANE_X[1];
+            ball.startY = LEAD_Y;
             ball.t = 0;
             ball.dur = 0.16;
             ball.peakZ = 11;
             ball.isSkip = false;
             ball.jumpedDefender = false;
             ball.x = LANE_X[1];
-            ball.y = PLAYER_Y;
+            ball.y = LEAD_Y;
             ball.z = 0;
             ball.trail = [];
             ball.bufferedTarget = -1;
@@ -1339,8 +1352,8 @@
             ensureAudio();
             resetMatch('PLAYING');
             sfx.whistle();
-            spawnPopup('PLAY!', 64, 62, 10, 0, 0.7);
-            spawnRing(LANE_X[1], PLAYER_Y, 4, 18, 10, 0.3);
+            spawnPopup('PLAY!', 64, 58, 10, 0, 0.7);
+            spawnRing(LANE_X[1], LEAD_Y, 4, 18, 10, 0.3);
           }
 
           function togglePause() {
@@ -1472,9 +1485,10 @@
           // 11. ZERO-COOLDOWN PASSING, SKIP-PASSES & INPUT BUFFERING
           // -----------------------------------------------------------------
           function isLaneCovered(lane) {
+            const ay = attackers[lane].y;
             for (const d of defenders) {
               if (d.lane !== lane) continue;
-              if (d.y >= PLAYER_Y - d.coverTop && d.y <= PLAYER_Y + d.coverBot) {
+              if (d.y >= ay - d.coverTop && d.y <= ay + d.coverBot) {
                 return d;
               }
             }
@@ -1482,11 +1496,12 @@
           }
 
           function findBestWakeDefender(lane) {
+            const ay = attackers[lane].y;
             let best = null;
             let bestDist = 999;
             for (const d of defenders) {
               if (d.lane !== lane || d.wakeAwarded) continue;
-              const behind = d.y - (PLAYER_Y + d.coverBot);
+              const behind = d.y - (ay + d.coverBot);
               if (behind > 0 && behind <= 24) {
                 if (behind < bestDist) {
                   bestDist = behind;
@@ -1498,9 +1513,10 @@
           }
 
           function findImminentDefender(lane) {
+            const ay = attackers[lane].y;
             for (const d of defenders) {
               if (d.lane !== lane || d.dodgedByOffload) continue;
-              if (d.y >= PLAYER_Y - 29 && d.y <= PLAYER_Y + d.coverBot) {
+              if (d.y >= ay - 29 && d.y <= ay + d.coverBot) {
                 return d;
               }
             }
@@ -1510,8 +1526,9 @@
           function hasDefenderInMidLane(fromLane, toLane) {
             if (Math.abs(toLane - fromLane) !== 2) return false;
             const mid = (fromLane + toLane) >> 1;
+            const midY = (attackers[fromLane].y + attackers[toLane].y) * 0.5;
             for (const d of defenders) {
-              if (d.lane === mid && d.y >= PLAYER_Y - 34 && d.y <= PLAYER_Y + 24) {
+              if (d.lane === mid && d.y >= midY - 34 && d.y <= midY + 24) {
                 return true;
               }
             }
@@ -1525,6 +1542,7 @@
             }
 
             const from = ball.lane;
+            const fromY = attackers[from].y;
             const dist = Math.abs(targetLane - from);
             const isSkip = forceSkipArc || dist === 2;
 
@@ -1533,14 +1551,16 @@
               imminent.dodgedByOffload = true;
               imminent.diveFlash = 0.25;
               const pts = addScore(25, true);
-              spawnPopup(`+${pts}`, LANE_X[from], PLAYER_Y - 19, 12, 0, 0.58);
-              spawnParticles(LANE_X[from], PLAYER_Y - 2, 7, [10, 7, 12], 18, 50, 0.14, 0.28, 1);
+              spawnPopup(`+${pts}`, LANE_X[from], fromY - 19, 12, 0, 0.58);
+              spawnParticles(LANE_X[from], fromY - 2, 7, [10, 7, 12], 18, 50, 0.14, 0.28, 1);
               sfx.offload();
             }
 
             ball.inAir = true;
             ball.fromLane = from;
             ball.toLane = targetLane;
+            ball.startX = LANE_X[from];
+            ball.startY = fromY;
             ball.t = 0;
             ball.dur = isSkip ? (dist === 2 ? 0.23 : 0.2) : 0.15;
             ball.peakZ = isSkip ? 24 : 11;
@@ -1553,7 +1573,7 @@
 
             spawnParticles(
               LANE_X[from],
-              PLAYER_Y - 3,
+              fromY - 3,
               isSkip ? 6 : 4,
               isSkip ? [10, 7] : [7, 12],
               10,
@@ -1638,13 +1658,14 @@
             isNewBest = saveHighScore(score);
 
             const cx = LANE_X[lane];
-            spawnParticles(cx, PLAYER_Y, 22, [8, 9, 10, 7], 25, 95, 0.25, 0.65, 2);
-            spawnRing(cx, PLAYER_Y, 3, 24, 8, 0.35);
+            const cy = attackers[lane].y;
+            spawnParticles(cx, cy, 22, [8, 9, 10, 7], 25, 95, 0.25, 0.65, 2);
+            spawnRing(cx, cy, 3, 24, 8, 0.35);
 
             ball.loose = true;
             ball.inAir = false;
             ball.looseX = cx;
-            ball.looseY = PLAYER_Y;
+            ball.looseY = cy;
             ball.looseZ = 4;
             ball.looseVx = (lane === 1 ? (Math.random() < 0.5 ? -1 : 1) : lane === 0 ? 1 : -1) * 34;
             ball.looseVy = -26;
@@ -1658,10 +1679,11 @@
 
           function handleBallLanding() {
             const landLane = ball.toLane;
+            const cy = attackers[landLane].y;
             ball.inAir = false;
             ball.lane = landLane;
             ball.x = LANE_X[landLane];
-            ball.y = PLAYER_Y;
+            ball.y = cy;
             ball.z = 0;
             ball.trail = [];
 
@@ -1670,7 +1692,7 @@
               attackers[landLane].fadeProgress = 0;
               attackers[landLane].density = 4;
               attackers[landLane].yielding = false;
-              spawnRing(LANE_X[landLane], PLAYER_Y, 2, 11, 10, 0.2);
+              spawnRing(LANE_X[landLane], cy, 2, 11, 10, 0.2);
               if (ball.bufferedTarget >= 0) {
                 executePass(ball.bufferedTarget, ball.bufferedSkip);
               }
@@ -1683,7 +1705,6 @@
               return;
             }
 
-            // Catcher snaps immediately solid on clean catch!
             const catcher = attackers[landLane];
             catcher.catchFlash = 0.18;
             catcher.fadeProgress = 0;
@@ -1694,8 +1715,9 @@
 
             if (ball.jumpedDefender) {
               const sp = addScore(40, true);
-              spawnPopup(`SKIP +${sp}`, cx, PLAYER_Y - 26, 10, 0, 0.72);
-              spawnParticles(LANE_X[1], PLAYER_Y - 12, 10, [10, 7, 9], 20, 62, 0.18, 0.36, 1);
+              const midY = attackers[1].y;
+              spawnPopup(`SKIP +${sp}`, cx, cy - 26, 10, 0, 0.72);
+              spawnParticles(LANE_X[1], midY - 12, 10, [10, 7, 9], 20, 62, 0.18, 0.36, 1);
               sfx.skipBonus();
             }
 
@@ -1707,21 +1729,21 @@
                 const pts = addScore(100, true);
                 hitstop = 0.045;
                 triggerShake(2, 0.12);
-                spawnPopup(`CLUTCH +${pts}`, cx, PLAYER_Y - 17, 10, 0, 0.85);
-                spawnRing(cx, PLAYER_Y, 3, 20, 10, 0.28);
-                spawnParticles(cx, PLAYER_Y, 14, [10, 7, 9, 11], 24, 70, 0.2, 0.44, 1);
+                spawnPopup(`CLUTCH +${pts}`, cx, cy - 17, 10, 0, 0.85);
+                spawnRing(cx, cy, 3, 20, 10, 0.28);
+                spawnParticles(cx, cy, 14, [10, 7, 9, 11], 24, 70, 0.2, 0.44, 1);
                 sfx.clutch(combo);
               } else {
                 const pts = addScore(50, true);
                 hitstop = 0.025;
-                spawnPopup(`CLOSE +${pts}`, cx, PLAYER_Y - 16, 11, 0, 0.72);
-                spawnRing(cx, PLAYER_Y, 3, 15, 11, 0.24);
-                spawnParticles(cx, PLAYER_Y, 9, [11, 10, 7], 16, 52, 0.16, 0.34, 1);
+                spawnPopup(`CLOSE +${pts}`, cx, cy - 16, 11, 0, 0.72);
+                spawnRing(cx, cy, 3, 15, 11, 0.24);
+                spawnParticles(cx, cy, 9, [11, 10, 7], 16, 52, 0.16, 0.34, 1);
                 sfx.close(combo);
               }
             } else if (!ball.jumpedDefender) {
               addScore(10, false);
-              spawnRing(cx, PLAYER_Y, 2, 9, 7, 0.15);
+              spawnRing(cx, cy, 2, 9, 7, 0.15);
               sfx.catch();
             }
 
@@ -1740,9 +1762,10 @@
             if (demoThinkTimer > 0 || ball.inAir) return;
 
             const myLane = ball.lane;
+            const myY = attackers[myLane].y;
             let danger = false;
             for (const d of defenders) {
-              if (d.lane === myLane && d.y > 42 && d.y < PLAYER_Y + 4) {
+              if (d.lane === myLane && d.y > 32 && d.y < myY + 4) {
                 danger = true;
                 break;
               }
@@ -1753,10 +1776,11 @@
               let best = candidates[0];
               let bestClear = -999;
               for (const l of candidates) {
+                const targetY = attackers[l].y;
                 let minDist = 999;
                 for (const d of defenders) {
-                  if (d.lane === l && d.y < PLAYER_Y + 12) {
-                    minDist = Math.min(minDist, PLAYER_Y - d.y);
+                  if (d.lane === l && d.y < targetY + 12) {
+                    minDist = Math.min(minDist, targetY - d.y);
                   }
                 }
                 if (minDist > bestClear) {
@@ -1902,7 +1926,8 @@
                 });
               }
 
-              if (!d.passedPlayer && d.y > PLAYER_Y + d.coverBot) {
+              const laneY = attackers[d.lane].y;
+              if (!d.passedPlayer && d.y > laneY + d.coverBot) {
                 d.passedPlayer = true;
                 d.wakeTimer = 0.45;
                 if (state === 'PLAYING' && !d.dodgedByOffload && d.lane !== ball.lane) {
@@ -1915,8 +1940,8 @@
                 state === 'PLAYING' &&
                 !ball.inAir &&
                 d.lane === ball.lane &&
-                d.y >= PLAYER_Y - d.coverTop &&
-                d.y <= PLAYER_Y + d.coverBot
+                d.y >= laneY - d.coverTop &&
+                d.y <= laneY + d.coverBot
               ) {
                 triggerGameOver('TACKLED!', ball.lane);
                 return;
@@ -1927,21 +1952,27 @@
               }
             }
 
-            // Update all 3 attackers — ALWAYS centered on LANE_X[i], NO sidestep!
-            // Multi-stage PICO-8 checkerboard dithering fade-out (75% -> 50% -> 25% -> 0%)
+            // Dynamic rugby support formation: ball carrier/target pushes forward,
+            // teammates drop into centered triangle or diagonal echelon
+            const focalLane = ball.inAir ? ball.toLane : ball.lane;
+            const formLerp = 1 - Math.exp(-13 * dt);
+
             for (let i = 0; i < 3; i++) {
               const a = attackers[i];
               a.x = LANE_X[i];
-              a.y = PLAYER_Y;
+              const targetY = getFormationTargetY(i, focalLane);
+              a.y += (targetY - a.y) * formLerp;
+              if (Math.abs(targetY - a.y) < 0.08) a.y = targetY;
+
+              const ay = a.y;
               a.stridePhase += dt * (runSpd * 0.24);
               if (a.catchFlash > 0) a.catchFlash = Math.max(0, a.catchFlash - dt);
               if (a.reappearTimer > 0) a.reappearTimer = Math.max(0, a.reappearTimer - dt);
 
-              // Only kick up turf when visible enough to see boots
               if (a.density >= 2 && particles.length < 240 && Math.random() < dt * 5.5) {
                 particles.push({
                   x: a.x + (Math.random() * 6 - 3),
-                  y: a.y + 6,
+                  y: ay + 6,
                   vx: Math.random() * 8 - 4,
                   vy: runSpd * 0.45,
                   life: 0.15,
@@ -1953,14 +1984,14 @@
 
               const isCarrier = !ball.inAir && ball.lane === i;
 
-              // Find closest oncoming/passing defender occupying this lane
+              // Off-ball dithering fade thresholds follow each attacker's dynamic y
               let threat = null;
               let minAbs = 999;
               if (!isCarrier) {
                 for (const d of defenders) {
                   if (d.lane !== i) continue;
-                  if (d.y >= PLAYER_Y - 40 && d.y <= PLAYER_Y + d.coverBot) {
-                    const dist = Math.abs(PLAYER_Y - d.y);
+                  if (d.y >= ay - 40 && d.y <= ay + d.coverBot) {
+                    const dist = Math.abs(ay - d.y);
                     if (dist < minAbs) {
                       minAbs = dist;
                       threat = d;
@@ -1972,23 +2003,19 @@
               const wasYielding = a.yielding;
               if (threat) {
                 a.yielding = true;
-                if (threat.y >= PLAYER_Y - 19) {
-                  // Defender directly passing over -> fully faded out (0%)
+                if (threat.y >= ay - 19) {
                   a.fadeProgress = 1;
                   a.density = 0;
                   a.markerMode = 'COVERED';
-                } else if (threat.y >= PLAYER_Y - 26) {
-                  // 25% stipple
+                } else if (threat.y >= ay - 26) {
                   a.fadeProgress = 0.78;
                   a.density = 1;
                   a.markerMode = 'APPROACH';
-                } else if (threat.y >= PLAYER_Y - 33) {
-                  // 50% checkerboard
+                } else if (threat.y >= ay - 33) {
                   a.fadeProgress = 0.52;
                   a.density = 2;
                   a.markerMode = 'APPROACH';
                 } else {
-                  // 75% light dither
                   a.fadeProgress = 0.28;
                   a.density = 3;
                   a.markerMode = 'APPROACH';
@@ -1999,7 +2026,6 @@
                 if (wasYielding && a.fadeProgress > 0.2) {
                   a.reappearTimer = 0.28;
                 }
-                // Brisk crisp materialization back through 25% -> 50% -> 75% -> 100%
                 if (a.fadeProgress > 0) {
                   a.fadeProgress = Math.max(0, a.fadeProgress - dt * 6.5);
                 }
@@ -2017,15 +2043,15 @@
               }
             }
 
-            // Update ball flight arc (immune to mid-air tackles!)
+            // Ball flight arc tracks from release point to moving receiver's dynamic y
             if (ball.inAir) {
               ball.t += dt / ball.dur;
               ball.spin += dt * (ball.isSkip ? 26 : 19);
               const p = Math.min(1, ball.t);
-              const x0 = LANE_X[ball.fromLane];
-              const x1 = LANE_X[ball.toLane];
-              ball.x = x0 + (x1 - x0) * p;
-              ball.y = PLAYER_Y;
+              const endX = LANE_X[ball.toLane];
+              const endY = attackers[ball.toLane].y;
+              ball.x = ball.startX + (endX - ball.startX) * p;
+              ball.y = ball.startY + (endY - ball.startY) * p;
               ball.z = 4 * ball.peakZ * p * (1 - p);
 
               ball.trail.push({ x: ball.x, y: ball.y - ball.z, z: ball.z });
@@ -2036,7 +2062,7 @@
               }
             } else {
               ball.x = LANE_X[ball.lane];
-              ball.y = PLAYER_Y;
+              ball.y = attackers[ball.lane].y;
               ball.z = 0;
               ball.trail = [];
             }
@@ -2049,6 +2075,18 @@
           // -----------------------------------------------------------------
           // 15. RENDERING — 128x128 ZERO-ALPHA PICO-8 FRAMEBUFFER
           // -----------------------------------------------------------------
+          function drawDottedSegment(x0, y0, x1, y1, stepPx, c) {
+            const dx = x1 - x0;
+            const dy = y1 - y0;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 1) return;
+            const steps = Math.floor(dist / stepPx);
+            for (let s = 1; s < steps; s++) {
+              const t = s / steps;
+              pset(Math.round(x0 + dx * t), Math.round(y0 + dy * t), c);
+            }
+          }
+
           function drawPitch() {
             rectfill(PITCH_L, HUD_TOP, PITCH_R - PITCH_L, HUD_BOT - HUD_TOP + 2, 3);
 
@@ -2082,17 +2120,18 @@
 
             for (let i = 0; i < 3; i++) {
               const [bl, br] = LANE_BOUNDS[i];
+              const ayI = Math.round(attackers[i].y);
               if (touchPulse[i] > 0) {
-                ditherRect(bl + 1, PLAYER_Y - 12, br - bl - 2, 22, 10, 2);
+                ditherRect(bl + 1, ayI - 12, br - bl - 2, 22, 10, 2);
               } else if (hoverLane === i && state === 'PLAYING' && ball.lane !== i) {
-                rectfill(bl + 2, PLAYER_Y - 10, 3, 1, 10);
-                rectfill(bl + 2, PLAYER_Y - 10, 1, 3, 10);
-                rectfill(br - 5, PLAYER_Y - 10, 3, 1, 10);
-                rectfill(br - 3, PLAYER_Y - 10, 1, 3, 10);
-                rectfill(bl + 2, PLAYER_Y + 9, 3, 1, 10);
-                rectfill(bl + 2, PLAYER_Y + 7, 1, 3, 10);
-                rectfill(br - 5, PLAYER_Y + 9, 3, 1, 10);
-                rectfill(br - 3, PLAYER_Y + 7, 1, 3, 10);
+                rectfill(bl + 2, ayI - 10, 3, 1, 10);
+                rectfill(bl + 2, ayI - 10, 1, 3, 10);
+                rectfill(br - 5, ayI - 10, 3, 1, 10);
+                rectfill(br - 3, ayI - 10, 1, 3, 10);
+                rectfill(bl + 2, ayI + 9, 3, 1, 10);
+                rectfill(bl + 2, ayI + 7, 1, 3, 10);
+                rectfill(br - 5, ayI + 9, 3, 1, 10);
+                rectfill(br - 3, ayI + 7, 1, 3, 10);
               }
             }
 
@@ -2106,9 +2145,9 @@
             rectfill(PITCH_L, HUD_TOP, 2, HUD_BOT - HUD_TOP + 2, 7);
             rectfill(PITCH_R - 2, HUD_TOP, 2, HUD_BOT - HUD_TOP + 2, 7);
 
-            for (let x = PITCH_L + 3; x < PITCH_R - 3; x += 3) {
-              pset(x, PLAYER_Y + 5, 6);
-            }
+            // Subtle dynamic support-line connector dots linking the 3 attackers
+            drawDottedSegment(attackers[0].x, attackers[0].y + 4, attackers[1].x, attackers[1].y + 4, 4, 6);
+            drawDottedSegment(attackers[1].x, attackers[1].y + 4, attackers[2].x, attackers[2].y + 4, 4, 6);
 
             rectfill(0, HUD_TOP, PITCH_L, HUD_BOT - HUD_TOP + 2, 1);
             rectfill(PITCH_R, HUD_TOP, W - PITCH_R, HUD_BOT - HUD_TOP + 2, 1);
@@ -2138,18 +2177,20 @@
           function drawSlipstreamWakes() {
             for (const d of defenders) {
               if (d.wakeAwarded) continue;
-              const behind = d.y - (PLAYER_Y + d.coverBot);
+              const ay = attackers[d.lane].y;
+              const ayI = Math.round(ay);
+              const behind = d.y - (ay + d.coverBot);
               if (behind > 0 && behind <= 24) {
                 const isClutch = behind <= 11;
                 const c = isClutch ? 10 : 11;
                 const lx = LANE_X[d.lane];
                 if ((Math.floor(time * 24) & 1) === 0 || isClutch) {
-                  rectfill(lx - 10, PLAYER_Y - 1, 2, 1, c);
-                  rectfill(lx + 9, PLAYER_Y - 1, 2, 1, c);
-                  rectfill(lx - 9, PLAYER_Y + 7, 19, 1, c);
+                  rectfill(lx - 10, ayI - 1, 2, 1, c);
+                  rectfill(lx + 9, ayI - 1, 2, 1, c);
+                  rectfill(lx - 9, ayI + 7, 19, 1, c);
                   if (isClutch) {
-                    pset(lx - 8, PLAYER_Y + 5, 7);
-                    pset(lx + 8, PLAYER_Y + 5, 7);
+                    pset(lx - 8, ayI + 5, 7);
+                    pset(lx + 8, ayI + 5, 7);
                   }
                 }
               }
@@ -2160,26 +2201,23 @@
           function drawFootprintMarker(a) {
             if (a.markerMode === 'NONE') return;
             const cx = a.x;
-            const cy = a.y + 3;
+            const cy = Math.round(a.y) + 3;
 
             if (a.markerMode === 'APPROACH') {
               const pulse = Math.sin(time * 12) > 0 ? 0.5 : 0;
               drawDottedEllipse(cx, cy, 6 + pulse, 3 + pulse * 0.4, 12, 7, 6, time * 1.4);
             } else if (a.markerMode === 'COVERED') {
-              // Prominent pulsing dotted circle + center cleat mark while defender charges over
               const beat = (Math.sin(time * 20) + 1) * 0.5;
               const rx = 5.5 + beat * 2.2;
               const ry = 2.8 + beat * 1.2;
               const blink = (Math.floor(time * 16) & 1) === 0;
               drawDottedEllipse(cx, cy, rx, ry, 14, blink ? 8 : 10, 7, time * 3.2);
-              // Tiny center anchor cross on the grass
               pset(cx, cy, blink ? 7 : 6);
               pset(cx - 1, cy, 5);
               pset(cx + 1, cy, 5);
               pset(cx, cy - 1, 5);
               pset(cx, cy + 1, 5);
             } else if (a.markerMode === 'REAPPEAR') {
-              // Bright expanding catch-ready pulse ring as teammate fades back in!
               const prog = 1 - Math.min(1, a.fadeProgress);
               const rx = 6 + prog * 2.8;
               const ry = 3 + prog * 1.2;
@@ -2188,25 +2226,22 @@
             }
           }
 
-          // Yielded / fading attackers draw UNDER defenders so defenders charge cleanly over them
           function drawYieldedAttackers() {
             for (let i = 0; i < 3; i++) {
               const a = attackers[i];
               if (a.density >= 4 && a.markerMode === 'NONE') continue;
+              const ayI = Math.round(a.y);
 
-              // Draw pulsing grass footprint marker directly underneath
               drawFootprintMarker(a);
 
-              // Subtle ground shadow only while sprite still has >= 50% density
               if (a.density >= 2) {
-                ellipfill(a.x, a.y + 6, 5, 2, 0, a.density === 2 ? 2 : 1);
+                ellipfill(a.x, ayI + 6, 5, 2, 0, a.density === 2 ? 2 : 1);
               }
 
-              // Draw fading attacker sprite using multi-stage PICO-8 checkerboard dither (75/50/25/0%)
               if (a.density > 0 && a.density < 4) {
                 const frameB = Math.floor(a.stridePhase) & 1;
                 const spr = frameB ? ATK_B : ATK_A;
-                drawSprite(spr, a.x, a.y, false, null, a.density);
+                drawSprite(spr, a.x, ayI, false, null, a.density);
               }
             }
           }
@@ -2225,7 +2260,8 @@
             for (const d of sorted) {
               if (d.y < HUD_TOP - 10 || d.y > H + 10) continue;
 
-              const inDangerBand = d.y >= PLAYER_Y - d.coverTop && d.y <= PLAYER_Y + d.coverBot;
+              const laneY = attackers[d.lane].y;
+              const inDangerBand = d.y >= laneY - d.coverTop && d.y <= laneY + d.coverBot;
               ellipfill(
                 d.x,
                 d.y + 6,
@@ -2237,7 +2273,7 @@
 
               if (inDangerBand) {
                 const [bl, br] = LANE_BOUNDS[d.lane];
-                rectfill(bl + 3, PLAYER_Y + 7, br - bl - 6, 1, 8);
+                rectfill(bl + 3, Math.round(laneY) + 7, br - bl - 6, 1, 8);
               }
 
               const frameB = Math.floor(d.stride) & 1;
@@ -2255,45 +2291,41 @@
             }
           }
 
-          // Solid 100% attackers + carrier/target indicators draw cleanly on top of defenders
           function drawActiveAttackers() {
             for (let i = 0; i < 3; i++) {
               const a = attackers[i];
+              const ax = a.x;
+              const ayI = Math.round(a.y);
               const isCarrier = !ball.inAir && !ball.loose && ball.lane === i;
               const isTarget = ball.inAir && ball.toLane === i;
 
-              // Target bullseye always visible above defenders when pass is flying in
               if (isTarget) {
-                circ(a.x, a.y + 2, 6 + Math.round((1 - Math.min(1, ball.t)) * 4), 10);
+                circ(ax, ayI + 2, 6 + Math.round((1 - Math.min(1, ball.t)) * 4), 10);
               }
 
-              // Reappear pulse halo when a solid teammate just finished materializing
               if (a.density >= 4 && a.markerMode === 'REAPPEAR') {
                 drawFootprintMarker(a);
               }
 
               if (a.density < 4 && !isCarrier) continue;
 
-              const ax = a.x;
-              const ay = a.y;
-
-              ellipfill(ax, ay + 6, 5, 2, 0, 1);
+              ellipfill(ax, ayI + 6, 5, 2, 0, 1);
 
               if (isCarrier) {
-                ellipfill(ax, ay + 6, 7, 2, 10, 0);
+                ellipfill(ax, ayI + 6, 7, 2, 10, 0);
                 const bob = (Math.floor(time * 8) & 1) === 0 ? 0 : 1;
-                pset(ax, ay + 12 + bob, 10);
-                rectfill(ax - 1, ay + 13 + bob, 3, 1, 10);
-                rectfill(ax - 2, ay + 14 + bob, 5, 1, 10);
+                pset(ax, ayI + 12 + bob, 10);
+                rectfill(ax - 1, ayI + 13 + bob, 3, 1, 10);
+                rectfill(ax - 2, ayI + 14 + bob, 5, 1, 10);
               }
 
               const frameB = Math.floor(a.stridePhase) & 1;
               const spr = frameB ? ATK_B : ATK_A;
               const remap = a.catchFlash > 0.08 ? { 12: 10, 7: 7 } : null;
-              drawSprite(spr, ax, ay, false, remap, 4);
+              drawSprite(spr, ax, ayI, false, remap, 4);
 
               if (isCarrier) {
-                drawSprite(BALL_CARRY, ax + 5, ay + 1);
+                drawSprite(BALL_CARRY, ax + 5, ayI + 1);
               }
             }
           }
